@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16181f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Мой шкаф</title>
+<style>
+:root{color-scheme:dark;--bg:#16181f;--s:#232733;--t:#f2f3f7;--m:#9aa0b1;--a:#f2c14e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t);font:16px system-ui,sans-serif;overflow-x:hidden;padding:env(safe-area-inset-top) 14px calc(90px + env(safe-area-inset-bottom))}
+h1{font-size:28px;margin:18px 0 12px}h3{margin:18px 0 8px}
+button,input,select,.btn{font:inherit;color:var(--t);background:var(--s);border:0;border-radius:12px;min-height:48px;padding:10px 14px;max-width:100%}
+input,select{width:100%;margin:5px 0}
+.btn,button{display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer}
+.main{background:var(--a);color:#1b1600;width:100%;margin:8px 0}
+.wide{width:100%;margin:6px 0}.del{color:#ff8a8a}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{background:#fff;color:#181a20;border-radius:14px;padding:8px;overflow-wrap:anywhere;font-size:14px;border:3px solid #fff}
+.card.on{border-color:var(--a)}
+.card img{width:100%;aspect-ratio:1;object-fit:contain;display:block}
+.card small{display:block;color:#666}
+.line{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--s);border-radius:12px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
+.line img{width:56px;height:56px;border-radius:8px;background:#fff}
+.line input{width:28px;min-width:28px;height:28px;min-height:0;accent-color:var(--a)}
+.line span{flex:1}.muted{color:var(--m)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--s);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;padding:4px;font-size:13px;color:var(--m)}nav button.on{color:var(--a)}
+#sheet{position:fixed;inset:0;z-index:5;background:var(--bg);overflow:auto;padding:calc(12px + env(safe-area-inset-top)) 14px 40px;display:none}
+canvas{width:100%;background:#fff;border-radius:14px;touch-action:none}
+progress{width:100%;accent-color:var(--a)}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav id="nav"></nav>
+<div id="sheet"></div>
+<input type="file" id="cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="gal" accept="image/*" hidden>
+<input type="file" id="imp" accept=".json,application/json" hidden>
+<script>
+const CATS=['Верх','Низ','Верхняя одежда','Обувь','Аксессуары'],
+SEASONS=['Лето','Зима','Демисезон','Круглый год'],
+COLORS={'Чёрный':[25,25,28],'Белый':[235,235,235],'Серый':[128,128,128],'Красный':[190,35,45],'Оранжевый':[230,125,35],'Жёлтый':[230,200,50],'Зелёный':[60,125,70],'Голубой':[120,180,225],'Синий':[35,70,150],'Фиолетовый':[115,65,150],'Розовый':[230,135,175],'Бежевый':[205,185,150],'Коричневый':[115,75,45]};
+let db,D={items:[],outfits:[],trips:[]},tab=0,F={q:'',cat:'',color:'',season:''},pick=new Set();
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const item=id=>D.items.find(x=>x.id===id);
+const opts=(list,v,first)=> (first!=null?`<option value="">${first}</option>`:'')+list.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
+
+/* Хранилище */
+const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('wardrobe',1);
+r.onupgradeneeded=()=>Object.keys(D).forEach(s=>r.result.createObjectStore(s,{keyPath:'id'}));
+r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+async function save(s,o){try{const t=db.transaction(s,'readwrite');t.objectStore(s).put(o);await done(t)}catch(e){alert('Не удалось сохранить. Проверьте свободное место.');throw e}
+const i=D[s].findIndex(x=>x.id===o.id);i<0?D[s].push(o):D[s][i]=o}
+async function del(s,id){const t=db.transaction(s,'readwrite');t.objectStore(s).delete(id);await done(t);D[s]=D[s].filter(x=>x.id!==id)}
+
+/* Экраны */
+function sheet(html){$('sheet').innerHTML=`<button onclick="closeSheet()">Назад</button>${html}`;$('sheet').style.display='block';$('sheet').scrollTop=0}
+function closeSheet(){$('sheet').style.display='none';render()}
+const card=(x,click,on)=>`<div class="card ${on?'on':''}" onclick="${click}('${esc(x.id)}')"><img src="${esc(x.img)}" alt=""><b>${esc(x.name)}</b><small>${esc(x.color)}</small></div>`;
+function render(){
+$('nav').innerHTML=['Шкаф','Образы','Чемодан','Статистика'].map((n,i)=>`<button class="${i===tab?'on':''}" onclick="tab=${i};render();scrollTo(0,0)">${n}</button>`).join('');
+[closet,outfits,trips,stats][tab]()}
+
+function closet(){$('view').innerHTML=`<h1>Мой шкаф</h1><button class="main" onclick="addMenu()">+ Добавить вещь</button>
+<input placeholder="Поиск по названию и тегам" value="${esc(F.q)}" oninput="F.q=this.value;list()">
+<div class="row"><select onchange="F.cat=this.value;list()">${opts(CATS,F.cat,'Категория')}</select><select onchange="F.color=this.value;list()">${opts(Object.keys(COLORS),F.color,'Цвет')}</select><select onchange="F.season=this.value;list()">${opts(SEASONS,F.season,'Сезон')}</select></div><div id="list"></div>`;list()}
+function list(){const q=F.q.toLowerCase(),a=D.items.filter(x=>(x.name+' '+x.tags).toLowerCase().includes(q)&&['cat','color','season'].every(k=>!F[k]||x[k]===F[k]));
+$('list').innerHTML=a.length?`<div class="grid">${a.map(x=>card(x,'edit')).join('')}</div>`:`<p class="muted">${D.items.length?'Ничего не найдено. Измените поиск или фильтры.':'Шкаф пуст. Сфотографируйте первую вещь.'}</p>`}
+
+/* Добавление и обрезка */
+function addMenu(){sheet(`<h1>Новая вещь</h1><button class="main" onclick="$('cam').click()">Сделать фото</button><button class="wide" onclick="$('gal').click()">Выбрать из галереи</button><p class="muted">Лучше снимать вещь на ровном светлом фоне.</p>`)}
+$('cam').onchange=$('gal').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+const im=new Image(),url=URL.createObjectURL(f);
+im.onload=()=>{crop(im);URL.revokeObjectURL(url)};
+im.onerror=()=>alert('Этот формат фото не открывается. Выберите JPG или PNG.');im.src=url};
+function crop(im){sheet(`<h3>Двигайте пальцем, масштаб двумя пальцами или ползунком</h3><canvas id="cv" width="800" height="800"></canvas><input id="zoom" type="range" min="0" max="100"><button class="main" id="ok">Обрезать</button>`);
+const c=$('cv'),g=c.getContext('2d'),min=800/Math.max(im.width,im.height),cover=800/Math.min(im.width,im.height),max=cover*4;
+let s=cover,x=(800-im.width*s)/2,y=(800-im.height*s)/2;const P=new Map();
+const draw=()=>{g.fillStyle='#fff';g.fillRect(0,0,800,800);g.drawImage(im,x,y,im.width*s,im.height*s);$('zoom').value=Math.log(s/min)/Math.log(max/min)*100};
+const scale=n=>{n=Math.min(max,Math.max(min,n));x=400-(400-x)*n/s;y=400-(400-y)*n/s;s=n;draw()};
+$('zoom').oninput=e=>scale(min*(max/min)**(e.target.value/100));
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);P.set(e.pointerId,[e.clientX,e.clientY])};
+c.onpointerup=c.onpointercancel=e=>P.delete(e.pointerId);
+c.onpointermove=e=>{const o=P.get(e.pointerId);if(!o)return;const n=[e.clientX,e.clientY];
+if(P.size===1){const k=800/c.clientWidth;x+=(n[0]-o[0])*k;y+=(n[1]-o[1])*k;draw()}
+else{const b=[...P].find(p=>p[0]!==e.pointerId)[1],d=Math.hypot(o[0]-b[0],o[1]-b[1]);if(d)scale(s*Math.hypot(n[0]-b[0],n[1]-b[1])/d)}
+P.set(e.pointerId,n)};
+$('ok').onclick=()=>form({img:c.toDataURL('image/jpeg',.82),...guess(c),name:'',season:'Круглый год',tags:''});draw()}
+
+/* Приблизительное определение цвета и категории по пикселям */
+function guess(src){const n=80,c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d');g.drawImage(src,0,0,n,n);
+const d=g.getImageData(0,0,n,n).data,px=(x,y)=>[...d.slice((y*n+x)*4,(y*n+x)*4+3)],dist=(a,b)=>Math.hypot(2*(a[0]-b[0])**1,3*(a[1]-b[1]),2*(a[2]-b[2]));
+const edge=[];for(let i=0;i<n;i++)for(const [x,y,dx,dy] of [[i,0,0,1],[i,n-1,0,-1],[0,i,1,0],[n-1,i,-1,0]]){let a=x,b=y,k=0;while(k<n/2&&px(a,b).every(v=>v>250)){a+=dx;b+=dy;k++}edge.push(px(a,b))}
+const bg=[0,1,2].map(j=>edge.map(p=>p[j]).sort((a,b)=>a-b)[edge.length>>1]);
+const votes={};let l=n,r=0,t=n,b=0,count=0;
+for(let y=0;y<n;y++)for(let x=0;x<n;x++){const p=px(x,y);if(dist(p,bg)<90||p.every(v=>v>250))continue;
+count++;l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+const name=Object.keys(COLORS).reduce((m,k)=>dist(p,COLORS[k])<dist(p,COLORS[m])?k:m,'Чёрный');votes[name]=(votes[name]||0)+1}
+if(count<n*n*.04)return{color:'',cat:''};
+const ratio=(r-l+1)/(b-t+1);
+return{color:Object.keys(votes).sort((a,b)=>votes[b]-votes[a])[0],cat:ratio>1.6?'Обувь':ratio<.6?'Низ':''}}
+
+/* Форма вещи */
+function form(v){const old=!!v.id;sheet(`<h1>${old?'Вещь':'Описание'}</h1><div class="card"><img src="${esc(v.img)}" alt=""></div>
+<input id="name" placeholder="Название" value="${esc(v.name)}">
+<select id="cat">${opts(CATS,v.cat,'Выберите категорию')}</select>
+<select id="color">${opts(Object.keys(COLORS),v.color,'Выберите цвет')}</select>
+<select id="season">${opts(SEASONS,v.season)}</select>
+<input id="tags" placeholder="Теги через запятую" value="${esc(v.tags)}">
+${old?'':'<p class="muted">Цвет и категория подобраны по фото приблизительно, проверьте.</p>'}
+<button class="main" id="ok">Сохранить</button>${old?'<button class="wide del" id="rm">Удалить вещь</button>':''}`);
+$('ok').onclick=async()=>{const o={...v,id:v.id||uid()};['name','cat','color','season','tags'].forEach(k=>o[k]=$(k).value.trim());
+if(!o.cat||!o.color)return alert('Выберите категорию и цвет');o.name=o.name||o.color+', '+o.cat.toLowerCase();await save('items',o);closeSheet()};
+if(old)$('rm').onclick=async()=>{if(confirm('Удалить вещь?')){await del('items',v.id);pick.delete(v.id);closeSheet()}}}
+function edit(id){form(item(id))}
+
+/* Образы */
+const byCat=fn=>CATS.map(c=>{const a=D.items.filter(x=>x.cat===c);return a.length?`<h3>${c}</h3><div class="grid three">${a.map(fn).join('')}</div>`:''}).join('');
+const gallery=ids=>`<div class="grid">${ids.map(item).filter(Boolean).map(x=>card(x,'void')).join('')}</div>`;
+function outfits(){$('view').innerHTML=`<h1>Образы</h1><button class="main" onclick="pick=new Set;builder()">+ Собрать образ</button>`+(D.outfits.map(o=>`<div class="line" onclick="openOutfit('${esc(o.id)}')"><span><b>${esc(o.name)}</b></span>${o.items.map(item).filter(Boolean).slice(0,3).map(x=>`<img src="${esc(x.img)}" alt="">`).join('')}</div>`).join('')||'<p class="muted">Сохранённых образов пока нет.</p>')}
+function builder(name=''){sheet(`<h1>Новый образ</h1>${pick.size?gallery([...pick]):'<p class="muted">Нажимайте на вещи ниже.</p>'}<input id="oname" placeholder="Название образа" value="${esc(name)}"><button class="main" onclick="saveOutfit()">Сохранить образ</button>${byCat(x=>card(x,'toggle',pick.has(x.id)))}`)}
+function toggle(id){const y=$('sheet').scrollTop,h=$('sheet').scrollHeight;pick.has(id)?pick.delete(id):pick.add(id);builder($('oname').value);$('sheet').scrollTop=y+$('sheet').scrollHeight-h}
+async function saveOutfit(){if(!pick.size)return alert('Выберите хотя бы одну вещь');await save('outfits',{id:uid(),name:$('oname').value.trim()||'Образ '+(D.outfits.length+1),items:[...pick]});closeSheet()}
+function openOutfit(id){const o=D.outfits.find(x=>x.id===id);sheet(`<h1>${esc(o.name)}</h1>${gallery(o.items)}<button class="wide del" id="rm">Удалить образ</button>`);$('rm').onclick=async()=>{if(confirm('Удалить образ?')){await del('outfits',id);closeSheet()}}}
+
+/* Чемодан */
+function trips(){$('view').innerHTML=`<h1>Чемодан</h1><input id="tname" placeholder="Куда едем"><div class="row"><label>С<input type="date" id="from"></label><label>По<input type="date" id="to"></label></div><button class="main" onclick="addTrip()">Создать поездку</button>`+D.trips.map(t=>{const a=t.items.filter(item);return`<div class="line" onclick="openTrip('${esc(t.id)}')"><span><b>${esc(t.name)}</b><br><small class="muted">${esc(t.from)} — ${esc(t.to)}</small></span>${a.filter(i=>t.packed.includes(i)).length}/${a.length}</div>`}).join('')}
+async function addTrip(){const t={id:uid(),name:$('tname').value.trim(),from:$('from').value,to:$('to').value,items:[],packed:[]};
+if(!t.name||!t.from||!t.to)return alert('Заполните название и обе даты');if(t.to<t.from)return alert('Дата окончания раньше даты начала');await save('trips',t);choose(t.id)}
+const trip=id=>D.trips.find(x=>x.id===id);
+function choose(id){const t=trip(id);sheet(`<h1>Что берём</h1><button class="main" onclick="openTrip('${esc(id)}')">Готово, к списку</button>`+(D.items.map(x=>row(t,x,'items')).join('')||'<p class="muted">Сначала добавьте вещи в шкаф.</p>'))}
+const row=(t,x,key)=>`<label class="line"><input type="checkbox" ${t[key].includes(x.id)?'checked':''} onchange="mark('${esc(t.id)}','${esc(x.id)}','${key}',this.checked)"><img src="${esc(x.img)}" alt=""><span>${esc(x.name)}</span></label>`;
+async function mark(tid,id,key,on){const t=trip(tid);t[key]=t[key].filter(i=>i!==id);if(on)t[key].push(id);if(key==='items'&&!on)t.packed=t.packed.filter(i=>i!==id);await save('trips',t);if(key==='packed')openTrip(tid,$('sheet').scrollTop)}
+function openTrip(id,y=0){const t=trip(id),a=t.items.map(item).filter(Boolean),n=a.filter(x=>t.packed.includes(x.id)).length;
+sheet(`<h1>${esc(t.name)}</h1><p>Положено ${n} из ${a.length}</p><progress max="${a.length||1}" value="${n}"></progress>${a.map(x=>row(t,x,'packed')).join('')}<button class="wide" onclick="choose('${esc(id)}')">Изменить список вещей</button><button class="wide del" id="rm">Удалить поездку</button>`);$('sheet').scrollTop=y;
+$('rm').onclick=async()=>{if(confirm('Удалить поездку?')){await del('trips',id);closeSheet()}}}
+
+/* Статистика, экспорт, импорт */
+const BASICS=[['Белая футболка','футболк','Белый'],['Джинсы','джинс'],['Классические брюки','брюк'],['Рубашка','рубашк'],['Свитер или худи','свитер|худи|свитшот|кофт'],['Куртка','куртк|ветровк'],['Тёплая верхняя одежда','пальто|пуховик|парка|зимняя куртк'],['Кроссовки','кроссовк|кеды'],['Туфли или ботинки','туфл|ботин'],['Ремень','ремень|ремни']];
+function stats(){const miss=BASICS.filter(([,re,col])=>!D.items.some(x=>new RegExp(re,'i').test(x.name+' '+x.tags)&&(!col||x.color===col)));
+$('view').innerHTML=`<h1>Статистика</h1><p>Всего вещей: <b>${D.items.length}</b></p>${CATS.map(c=>`<div class="line"><span>${c}</span><b>${D.items.filter(x=>x.cat===c).length}</b></div>`).join('')}
+<h3>Чего не хватает из базы</h3>${miss.map(m=>`<div class="line">${m[0]}</div>`).join('')||'<p>Базовый набор собран.</p>'}<p class="muted">Проверяется по названиям и тегам, поэтому пишите там тип вещи: «джинсы», «кроссовки».</p>
+<h3>Перенос на другой телефон</h3><div class="row"><button onclick="exp()">Экспорт</button><button onclick="$('imp').click()">Импорт</button></div>`}
+function exp(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(D)],{type:'application/json'}));a.download='moy-shkaf.json';document.body.append(a);a.click();a.remove()}
+$('imp').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+try{const j=JSON.parse(await f.text()),ok=o=>/^[a-z0-9]+$/i.test(o.id);
+if(!Object.keys(D).every(s=>Array.isArray(j[s])&&j[s].every(ok))||!j.items.every(x=>String(x.img).startsWith('data:image/'))||![...j.outfits,...j.trips].every(o=>Array.isArray(o.items))||!j.trips.every(t=>Array.isArray(t.packed)))throw 0;
+if(!confirm('Добавить данные из файла в этот шкаф? Совпадающие записи обновятся.'))return;
+for(const s in D)for(const o of j[s])await save(s,o);render();alert('Импорт готов')}catch(err){alert('Не получилось импортировать этот файл')}};
+
+openDB().then(async d=>{db=d;for(const s in D)D[s]=await new Promise((ok,no)=>{const r=db.transaction(s).objectStore(s).getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+navigator.storage?.persist?.();render()}).catch(()=>{$('view').innerHTML='<h1>Хранилище недоступно</h1><p>Откройте файл в Chrome или Safari, не в режиме инкогнито и не в предпросмотре мессенджера.</p>'});
+</script>
+</body>
+</html>
